@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bee Clone</title>
+    
+    <!-- Load Inter font from Google Fonts -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    
+    <!-- Tone.js for sound effects and music -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        /* Base styling for the whole page */
+        body {
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #1a1a1a;
+            color: #fff;
+            overflow: hidden; 
+        }
+        
+        /* Container for the game canvas and info */
+        #game-container {
+            position: relative;
+            /* Match the canvas size for a perfect fit */
+            width: 320px; 
+            height: 568px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5);
+            border-radius: 12px;
+            overflow: hidden;
+            background-color: #61b1e1; 
+        }
+
+        /* The game canvas */
+        #gameCanvas {
+            display: block;
+            touch-action: manipulation; 
+        }
+
+        /* Game Start/End Overlay */
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background-color: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(2px);
+            z-index: 10;
+            transition: opacity 0.3s;
+            pointer-events: all;
+            border-radius: 12px;
+            text-align: center;
+        }
+
+        /* Hidden state for overlay */
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* Custom Button Styling */
+        button {
+            padding: 12px 30px;
+            margin-top: 20px;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: white;
+            background: linear-gradient(145deg, #ff6b6b, #ee5253); 
+            border: 3px solid #c0392b;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 0 #c0392b, 0 8px 15px rgba(0, 0, 0, 0.3);
+            transition: all 0.1s ease-in-out;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            background: linear-gradient(145deg, #ee5253, #ff6b6b);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 0 #c0392b, 0 10px 20px rgba(0, 0, 0, 0.4);
+        }
+
+        button:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 #c0392b;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            color: #ffda79; 
+            text-shadow: 2px 2px #c0392b;
+        }
+        
+        #final-score {
+            font-size: 1.5rem;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="overlay">
+            <h1 id="overlay-title">Flappy Bee Clone</h1>
+            <div id="final-score" style="display: none;">Score: 0</div>
+            <button id="startButton">Start Game</button>
+            <div id="instructions" style="color: white; margin-top: 15px;">Click, Tap, or press **Spacebar** to fly!</div>
+        </div>
+    </div>
+
+    <script>
+        // --- Global Definitions ---
+        const CANVAS_WIDTH = 320;
+        const CANVAS_HEIGHT = 568;
+        
+        // Fetch elements 
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas ? canvas.getContext('2d') : null;
+        const overlay = document.getElementById('overlay');
+        const startButton = document.getElementById('startButton');
+        const overlayTitle = document.getElementById('overlay-title');
+        const finalScoreDisplay = document.getElementById('final-score');
+        const gameContainer = document.getElementById('game-container');
+
+        // Check for canvas and context existence
+        if (canvas && ctx) {
+            canvas.width = CANVAS_WIDTH;
+            canvas.height = CANVAS_HEIGHT;
+        }
+
+        // --- Custom Image Loading ---
+        let birdImage = new Image();
+        // Using the direct URL provided by the user
+        birdImage.src = 'https://i.postimg.cc/qM0BdsxN/Untitled-1.png';
+        let isImageLoaded = false;
+
+        birdImage.onload = () => {
+            isImageLoaded = true;
+        };
+        birdImage.onerror = () => {
+            // Log a warning if the image fails to load (e.g., due to CORS or network issues)
+            console.warn("Could not load custom bird image from the provided URL. Using simple fallback drawing.");
+            isImageLoaded = false;
+        };
+
+
+        // Game State Variables
+        let gameState = 'ready'; // 'ready', 'countdown', 'playing', 'gameover'
+        let score = 0;
+        let animationFrameId = null;
+        let countdownStartTime = 0; // Tracks the moment the countdown starts
+
+        // --- EASIER PHYSICS CONSTANTS ---
+        const GRAVITY = 0.5;         // Reduced gravity for slower fall
+        const JUMP_VELOCITY = -10.5; // Increased lift per jump
+        const PIPE_SPEED = 1.8;      // Slower pipe movement
+        const GROUND_HEIGHT = 100;
+        
+        // --- EASIER PIPE GEOMETRY ---
+        const PIPE_WIDTH = 55;
+        const GAP_HEIGHT = 220;      // Significantly wider gap between pipes for a much easier game
+        const PIPE_SPACING = 250;    // More space between pipe pairs
+        
+        // Bird (now Custom Character) Properties
+        const BIRD_START_Y = CANVAS_HEIGHT / 2 - 50; // Defined start Y position
+        let bird = {
+            x: 50,
+            y: BIRD_START_Y, 
+            radius: 18, // Hitbox size remains constant at 18px
+            velocity: 0,
+            isDead: false,
+        };
+
+        let pipes = [];
+        let timeSinceLastPipe = 0;
+        
+        // Tone.js SFX and BGM Variables
+        let jumpSFXSynth = null;
+        let gameOverSFXSynth = null;
+        let gameOverVolume = null;
+        let bgmSynth = null;      
+        let bgmVolume = null;     
+        let bgmLoop = null;       
+
+        // Cloud Properties
+        let clouds = [
+            { x: 50, y: 80, scale: 1.5, speed: 0.5 },
+            { x: 200, y: 40, scale: 0.8, speed: 0.3 },
+            { x: 300, y: 150, scale: 1.2, speed: 0.6 }
+        ];
+
+        // --- Tone.js SFX Setup ---
+        
+        function setupSFX() {
+            // Dedicated synth for the Jump/Clicking sound (high-pitched, quick tone)
+            jumpSFXSynth = new Tone.Synth({
+                oscillator: { type: "sine" },
+                envelope: {
+                    attack: 0.001,
+                    decay: 0.1,
+                    sustain: 0,
+                    release: 0.1
+                }
+            }).toDestination();
+
+            // Create a volume node and set its volume to the requested -16 dB
+            gameOverVolume = new Tone.Volume(-16).toDestination();
+
+            // Dedicated synth for Game Over sound (low, sustained buzz)
+            gameOverSFXSynth = new Tone.Synth({
+                oscillator: { type: "square" },
+                envelope: {
+                    attack: 0.1,
+                    decay: 0.5,
+                    sustain: 0.2,
+                    release: 0.5
+                }
+            }).connect(gameOverVolume); 
+
+            // --- Background Music (BGM) Setup ---
+            // Volume set to -22dB for a low background presence
+            bgmVolume = new Tone.Volume(-22).toDestination(); 
+            
+            // Use an AMSynth for a smooth, gentle sound
+            bgmSynth = new Tone.AMSynth({
+                oscillator: { type: "triangle" },
+                envelope: {
+                    attack: 0.1,
+                    decay: 0.2,
+                    sustain: 0.5,
+                    release: 0.5
+                }
+            }).connect(bgmVolume);
+
+            // A simple, motivational C Major melody loop
+            const melodyNotes = ["C4", "E4", "G4", "A4", "G4", "E4", "C4", null]; 
+            let noteIndex = 0;
+
+            // Set up a loop to play the melody sequence
+            bgmLoop = new Tone.Loop(time => {
+                const note = melodyNotes[noteIndex % melodyNotes.length];
+                if (note) {
+                    bgmSynth.triggerAttackRelease(note, "4n", time);
+                }
+                noteIndex++;
+            }, "4n"); 
+
+            // Initial state: stop the loop and set tempo
+            bgmLoop.stop();
+            Tone.Transport.bpm.value = 120; // Set a moderate tempo
+        }
+
+        function playJumpSFX() {
+            if (jumpSFXSynth) {
+                // Ensure audio context is started on user interaction
+                Tone.start().then(() => {
+                    jumpSFXSynth.triggerAttackRelease("G5", "16n"); 
+                }).catch(e => console.error("Tone.js failed to start audio context:", e));
+            }
+        }
+        
+        function playGameOverSFX() {
+            if (gameOverSFXSynth) {
+                Tone.start().then(() => {
+                    // Play a low, dissonant chord for impact
+                    gameOverSFXSynth.triggerAttackRelease("C3", "0.8");
+                    gameOverSFXSynth.triggerAttackRelease("F#2", "0.8", Tone.now() + 0.1); 
+                }).catch(e => console.error("Tone.js failed to start audio context:", e));
+            }
+        }
+
+
+        // --- Drawing and Game Logic Functions ---
+
+        function roundRect(x, y, w, h, r) {
+            if (!ctx) return;
+            if (w < 2 * r) r = w / 2;
+            if (h < 2 * r) r = h / 2;
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x, y + h);
+            ctx.arcTo(x, y, x + w, y, r);
+            ctx.closePath();
+        }
+
+        function drawCloud(x, y, scale) {
+            if (!ctx) return;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+            ctx.shadowColor = 'rgba(0,0,0,0.1)';
+            ctx.shadowBlur = 5;
+            ctx.beginPath();
+            
+            const s = 15 * scale;
+            
+            // Draw a series of overlapping circles to create a fluffy shape
+            ctx.arc(x, y, s, 0, Math.PI * 2);
+            ctx.arc(x + s * 0.8, y, s * 1.2, 0, Math.PI * 2);
+            ctx.arc(x - s * 0.5, y + s * 0.3, s * 0.9, 0, Math.PI * 2);
+            ctx.arc(x + s * 1.5, y + s * 0.5, s * 0.9, 0, Math.PI * 2);
+            ctx.arc(x + s * 0.2, y + s * 0.8, s * 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0; // Reset shadow for other elements
+        }
+
+        function updateClouds() {
+            for (const cloud of clouds) {
+                cloud.x -= cloud.speed;
+                // If cloud moves off screen, reset its position to the right
+                if (cloud.x < -100) {
+                    cloud.x = CANVAS_WIDTH + Math.random() * 100;
+                    cloud.y = Math.random() * (CANVAS_HEIGHT - 300) + 30; // Keep it in the sky area
+                }
+            }
+        }
+
+        function drawBackground() {
+            if (!ctx) return;
+            ctx.fillStyle = '#7ac0e5';
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            
+            // Draw Clouds
+            clouds.forEach(c => drawCloud(c.x, c.y, c.scale));
+
+            const cityHeight = 150;
+            ctx.fillStyle = '#a8b0b5';
+            ctx.fillRect(50, CANVAS_HEIGHT - GROUND_HEIGHT - cityHeight, 100, cityHeight);
+            ctx.fillRect(160, CANVAS_HEIGHT - GROUND_HEIGHT - cityHeight + 50, 80, cityHeight - 50);
+            ctx.fillRect(250, CANVAS_HEIGHT - GROUND_HEIGHT - cityHeight + 30, 60, cityHeight - 30);
+        }
+
+        function drawGround() {
+            if (!ctx) return;
+            ctx.fillStyle = '#6d4c41'; 
+            ctx.fillRect(0, CANVAS_HEIGHT - GROUND_HEIGHT, CANVAS_WIDTH, GROUND_HEIGHT);
+            ctx.fillStyle = '#6ab04c'; 
+            ctx.fillRect(0, CANVAS_HEIGHT - GROUND_HEIGHT - 10, CANVAS_WIDTH, 10);
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, CANVAS_HEIGHT - GROUND_HEIGHT - 10);
+            ctx.lineTo(CANVAS_WIDTH, CANVAS_HEIGHT - GROUND_HEIGHT - 10);
+            ctx.stroke();
+        }
+
+        function drawBird() {
+            if (!ctx) return;
+            const size = bird.radius;
+            const x = bird.x;
+            const y = bird.y;
+
+            ctx.save();
+            ctx.translate(x, y);
+            // Bird rotation should only happen when playing (or gameover)
+            let rotation = (gameState === 'playing' || gameState === 'gameover') ? 
+                            Math.max(-Math.PI / 4, Math.min(Math.PI / 2, bird.velocity * 0.05)) : 0;
+            ctx.rotate(rotation);
+
+            if (isImageLoaded) {
+                // Draw the user's custom image. Now 5.5 times the radius for maximum size!
+                const imgSize = size * 5.5; 
+                ctx.drawImage(birdImage, -imgSize / 2, -imgSize / 2, imgSize, imgSize);
+            } else {
+                // Fallback: Draw a simple yellow circle
+                ctx.fillStyle = '#fbc531'; // Yellow
+                ctx.beginPath();
+                ctx.arc(0, 0, size, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Add a simple eye for visibility
+                ctx.fillStyle = 'black';
+                ctx.beginPath();
+                ctx.arc(size * 0.5, -size * 0.3, size * 0.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        function drawPipe(pipe) {
+            if (!ctx) return;
+            const capHeight = 20;
+            const capWidth = PIPE_WIDTH + 10;
+            const capOffset = (capWidth - PIPE_WIDTH) / 2;
+            const pipeColor = '#d63031'; // Red
+            const collarColor = '#b8b8b8'; // Silver/gray
+
+            // Top Pipe
+            ctx.fillStyle = pipeColor;
+            ctx.fillRect(pipe.x, 0, PIPE_WIDTH, pipe.topHeight);
+            ctx.fillStyle = collarColor;
+            roundRect(pipe.x - capOffset, pipe.topHeight - capHeight, capWidth, capHeight, 3);
+            ctx.fill();
+
+            // Bottom Pipe
+            const bottomY = pipe.topHeight + GAP_HEIGHT;
+            const bottomHeight = CANVAS_HEIGHT - GROUND_HEIGHT - bottomY;
+
+            ctx.fillStyle = pipeColor;
+            ctx.fillRect(pipe.x, bottomY, PIPE_WIDTH, bottomHeight);
+            ctx.fillStyle = collarColor;
+            roundRect(pipe.x - capOffset, bottomY, capWidth, capHeight, 3);
+            ctx.fill();
+        }
+
+        function drawScore() {
+            if (!ctx) return;
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 48px Inter';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 3;
+            ctx.strokeText(score, CANVAS_WIDTH / 2, 20);
+            ctx.fillText(score, CANVAS_WIDTH / 2, 20);
+        }
+
+        function updateBird() {
+            bird.velocity += GRAVITY;
+            bird.y += bird.velocity;
+        }
+
+        function generatePipe() {
+            const minHeight = 50;
+            const maxHeight = CANVAS_HEIGHT - GROUND_HEIGHT - GAP_HEIGHT - minHeight;
+            const topHeight = Math.floor(Math.random() * (maxHeight - minHeight + 1) + minHeight);
+
+            pipes.push({
+                x: CANVAS_WIDTH,
+                topHeight: topHeight,
+                scored: false
+            });
+        }
+
+        function updatePipes() {
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                const pipe = pipes[i];
+                pipe.x -= PIPE_SPEED;
+
+                if (!pipe.scored && pipe.x + PIPE_WIDTH < bird.x - bird.radius) {
+                    score++;
+                    pipe.scored = true;
+                }
+
+                if (pipe.x + PIPE_WIDTH < 0) {
+                    pipes.splice(i, 1);
+                }
+            }
+
+            timeSinceLastPipe += PIPE_SPEED;
+            if (timeSinceLastPipe > PIPE_SPACING) {
+                generatePipe();
+                timeSinceLastPipe = 0;
+            }
+        }
+
+        function checkCollision() {
+            // Ground and Ceiling Collision
+            if (bird.y + bird.radius > CANVAS_HEIGHT - GROUND_HEIGHT - 10 || bird.y - bird.radius < 0) {
+                gameOver();
+                return;
+            }
+
+            // Pipe Collisions
+            for (const pipe of pipes) {
+                if (bird.x + bird.radius > pipe.x && bird.x - bird.radius < pipe.x + PIPE_WIDTH) {
+                    // Top Pipe collision
+                    if (bird.y - bird.radius < pipe.topHeight) {
+                        gameOver();
+                        return;
+                    }
+                    // Bottom Pipe collision
+                    const bottomY = pipe.topHeight + GAP_HEIGHT;
+                    if (bird.y + bird.radius > bottomY) {
+                        gameOver();
+                        return;
+                    }
+                }
+            }
+        }
+
+        function gameLoop(timestamp) {
+            if (!ctx) return; 
+            
+            // Always update clouds for a live background
+            updateClouds(); 
+
+            // Only update game physics and pipes when playing
+            if (gameState === 'playing' || gameState === 'gameover') {
+                updateBird();
+            } 
+            
+            if (gameState === 'playing') {
+                updatePipes();
+                checkCollision(); 
+            }
+
+            // Drawing (happens continuously)
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            drawBackground();
+            pipes.forEach(drawPipe);
+            drawBird();
+            drawGround();
+            drawScore();
+
+            
+            // --- Countdown Logic ---
+            if (gameState === 'countdown') {
+                const totalDuration = 3500; 
+                const elapsed = timestamp - countdownStartTime;
+                
+                ctx.fillStyle = '#FFD700'; // Gold color
+                ctx.font = 'bold 100px Inter';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 5;
+
+                let countdownText = "";
+
+                if (elapsed < 3000) {
+                    // Display 3, 2, 1 for exactly 1 second each
+                    const remainingSeconds = 3 - Math.floor(elapsed / 1000);
+                    countdownText = remainingSeconds.toString();
+                } else if (elapsed < totalDuration) {
+                    // Display "GO!" for the final 500ms
+                    countdownText = "GO!";
+                } else {
+                    // Start playing after 3.5 seconds
+                    gameState = 'playing';
+                    // Generate the first pipe immediately
+                    generatePipe(); 
+                    timeSinceLastPipe = 0;
+
+                    // START BGM
+                    if (bgmLoop) {
+                        Tone.Transport.start();
+                        bgmLoop.start(0); 
+                    }
+                }
+
+                if (countdownText) {
+                    ctx.strokeText(countdownText, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+                    ctx.fillText(countdownText, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+                }
+            }
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        const flap = (e) => {
+            if (e && e.type === 'touchstart') {
+                e.preventDefault(); 
+            } else if (e && e.type === 'mousedown') {
+                if (e.button !== 0) return; 
+            }
+
+            // Flap action is strictly limited to the 'playing' state
+            if (gameState === 'playing') {
+                bird.velocity = JUMP_VELOCITY;
+                playJumpSFX(); // Play clicking sound on every jump
+            } else if (gameState === 'ready' || gameState === 'gameover') {
+                startGame();
+            }
+            // Clicking during 'countdown' does nothing
+        };
+
+        function handleKeyDown(e) {
+            if (e.keyCode === 32) {
+                flap();
+                e.preventDefault(); 
+            }
+        }
+
+        function startGame() {
+            // Reset game state and variables
+            gameState = 'countdown'; 
+            score = 0;
+            bird.y = BIRD_START_Y; // Reset Y position to initial center
+            bird.velocity = 0;
+            pipes = [];
+            timeSinceLastPipe = 0;
+            
+            // Stop BGM if it was already running (for game restarts)
+            if (bgmLoop) {
+                bgmLoop.stop();
+                Tone.Transport.stop();
+            }
+
+            // Hide the main overlay
+            overlay.classList.add('hidden');
+
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            
+            // Start the game loop and capture the initial timestamp for the countdown
+            animationFrameId = requestAnimationFrame((timestamp) => {
+                // Ensure Tone's audio context is started on user interaction
+                Tone.start().catch(e => console.error("Tone.js start failed:", e));
+                countdownStartTime = timestamp; 
+                gameLoop(timestamp);
+            });
+        }
+
+        function gameOver() {
+            if (gameState !== 'gameover') {
+                gameState = 'gameover';
+                
+                // STOP BGM
+                if (bgmLoop) {
+                    bgmLoop.stop();
+                    Tone.Transport.stop();
+                }
+                
+                overlayTitle.textContent = 'Game Over';
+                finalScoreDisplay.textContent = `Final Score: ${score}`;
+                finalScoreDisplay.style.display = 'block';
+                startButton.textContent = 'Play Again';
+                overlay.classList.remove('hidden');
+                playGameOverSFX(); // Play game over sound
+            }
+        }
+
+        // --- Initialization and Event Setup ---
+
+        function init() {
+            if (!canvas || !ctx) {
+                console.error("Initialization Failed: Canvas or Context not found. Check HTML structure.");
+                return;
+            }
+
+            // Setup Tone.js SFX and BGM
+            setupSFX();
+            
+            // Set up initial scene draw
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            drawBackground();
+            drawGround();
+            drawBird();
+
+            // Set up the overlay
+            overlay.classList.remove('hidden');
+            overlayTitle.textContent = 'Flappy Bee Clone';
+            finalScoreDisplay.style.display = 'none';
+            startButton.textContent = 'Start Game';
+            gameState = 'ready';
+
+            // Attach event listeners
+            if (startButton) {
+                startButton.onclick = flap;
+            }
+            if (gameContainer) {
+                // Using gameContainer for clicks/taps to start or flap
+                gameContainer.onclick = flap;
+                gameContainer.ontouchstart = flap;
+            }
+            document.onkeydown = handleKeyDown;
+
+            // Start the perpetual drawing loop (for animations/backgrounds, even when ready)
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        // Run initialization when the window loads
+        window.onload = init;
+    </script>
+</body>
+</html>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+<script type="text/javascript">
+	atOptions = {
+		'key' : 'cc541419b835184f9264fd90d1d89961',
+		'format' : 'iframe',
+		'height' : 90,
+		'width' : 728,
+		'params' : {}
+	};
+</script>
+<script type="text/javascript" src="//madeupvigourpoll.com/cc541419b835184f9264fd90d1d89961/invoke.js"></script>
+
+‎
